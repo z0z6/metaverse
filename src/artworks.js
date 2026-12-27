@@ -1,9 +1,22 @@
 import * as THREE from 'three';
 import { generateWallSlots } from './room.js';
+import { load, IS_MOBILE } from './textures.js';
+import { woodMaterial } from './materials.js';
+import { mitredFrame, tint, rnd } from './detail.js';
 
 const loader = new THREE.TextureLoader();
 const MAX_H = 2.0; // maksymalna wysokość obrazu (m)
 const FRAME_PAD = 0.08; // szerokość ramy
+
+// Profil listwy ramy: [odsunięcie od krawędzi obrazu, z] — wewnętrzny kant
+// zachodzi 4 mm na płótno, dalej wałek, rowek i opadająca zewnętrzna krawędź.
+const FRAME_PROFILE = [
+  [-0.004, 0.012], [-0.004, 0.026], [0.004, 0.032], [0.014, 0.032], [0.019, 0.024],
+  [0.030, 0.024], [0.060, 0.034], [0.072, 0.034], [FRAME_PAD, 0.026], [FRAME_PAD, -0.045],
+];
+// Ciemna bejca, ale przetarta: słoje i jaśniejsze miejsca zostają widoczne
+const FRAME_MAT = woodMaterial(0x3a2c22, { normalScale: 1.1 });
+const CANVAS_TILE = 0.16; // m — skala splotu płótna
 
 function makeCaptionTexture(title, author) {
   const canvas = document.createElement('canvas');
@@ -52,20 +65,24 @@ function buildFrame(group, texture, maxWidth, aspect) {
   let h = w / aspect;
   if (h > MAX_H) { h = MAX_H; w = h * aspect; }
 
-  const FRAME_DEPTH = 0.05;
-  const FRAME_BACK_Z = -0.02; // środek ramy — cofnięty względem grupy (odsuniętej już od ściany)
-  const FRAME_FRONT_Z = FRAME_BACK_Z + FRAME_DEPTH / 2; // przednia powierzchnia ramy
-  const IMG_Z = FRAME_FRONT_Z + 0.01; // obraz WYRAŹNIE przed ramą — bez tego migotały (z-fighting)
+  const k = rnd(0.8, 1.25); // każda rama z trochę innej partii drewna
+  group.add(new THREE.Mesh(tint(mitredFrame(w, h, FRAME_PROFILE), k, k * rnd(0.95, 1.02), k * rnd(0.9, 1.02)), FRAME_MAT));
 
-  const frameGeo = new THREE.BoxGeometry(w + FRAME_PAD * 2, h + FRAME_PAD * 2, FRAME_DEPTH);
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x181613, roughness: 0.4, metalness: 0.2 });
-  const frame = new THREE.Mesh(frameGeo, frameMat);
-  frame.position.z = FRAME_BACK_Z;
-  group.add(frame);
-
-  const imgMat = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.7 });
-  const img = new THREE.Mesh(new THREE.PlaneGeometry(w, h), imgMat);
-  img.position.z = IMG_Z;
+  // Obraz: splot płótna jako normal w osobnym kanale UV (uv1, w metrach),
+  // żeby nie ruszać mapowania samej pracy.
+  // Na telefonie pomijany (LITE w materials.js).
+  const imgGeo = new THREE.PlaneGeometry(w, h);
+  const uv = imgGeo.attributes.uv, uv1 = new Float32Array(uv.count * 2);
+  for (let i = 0; i < uv.count; i++) { uv1[i * 2] = uv.getX(i) * w; uv1[i * 2 + 1] = uv.getY(i) * h; }
+  imgGeo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+  const weave = load('textures/canvas_normal.jpg', undefined, [1 / CANVAS_TILE, 1 / CANVAS_TILE]);
+  weave.channel = 1;
+  const imgMat = new THREE.MeshStandardMaterial({
+    map: texture, roughness: 0.62,
+    ...(IS_MOBILE ? {} : { normalMap: weave, normalScale: new THREE.Vector2(0.35, 0.35) }),
+  });
+  const img = new THREE.Mesh(imgGeo, imgMat);
+  img.position.z = 0.015;
   group.add(img);
 
   // Dedykowany spot punktowy na obraz — ten sam na Androidzie i na komputerze
