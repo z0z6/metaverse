@@ -5,11 +5,13 @@ import {
   buildLoungeSet, buildCornerSofa, buildCoffeeTable,
   buildPottedPlant, buildBushyPlant, buildBench, buildBonsai, buildLamellaJamb, buildLamellaReveal,
 } from './furniture.js';
-import { ROOMS, OBSTACLES, resolveCollision, crossesSolidWall, DEPTH, PARTITIONS, DOOR_HALF_WIDTH, WALL_THICKNESS, BOUNDS } from './collision.js';
+import { ROOMS, OBSTACLES, resolveCollision, crossesSolidWall, DEPTH, PARTITIONS, DOOR_HALF_WIDTH, WALL_THICKNESS } from './collision.js';
 import { GalleryControls, keys } from './controls.js';
 import { CardboardMode } from './cardboard.js';
 import { getActiveGamepad, applyGamepadMovement } from './gamepad.js';
 import { initMobileControls } from './mobileControls.js';
+import { applyLightGrid, useSceneLights } from './lights.js';
+import { mergeStatic, freeze, assignToRoom, installRoomCulling, AdaptiveResolution } from './optimize.js';
 import { Config } from '../js/config.js';
 
 // Wykrywanie urządzenia mobilnego — ta sama logika (i ten sam wynik) co w
@@ -22,7 +24,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111114);
 scene.fog = new THREE.Fog(0x111114, 14, 34);
 
-const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 100);
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 35);
+// far = 35: mgła jest w pełni kryjąca od 34 m, dalej nie ma czego rysować
 
 // Na telefonie: bez antyaliasingu i z ograniczonym pixelRatio — to najdroższe
 // dla GPU ustawienia, a w trybie VR (cardboard) scena i tak renderuje się
@@ -34,7 +37,11 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE ? 1 : 2));
+// Zaczynamy od pełnej rozdzielczości i schodzimy tylko wtedy, gdy urządzenie
+// nie nadąża (patrz AdaptiveResolution w optimize.js).
+const resolution = new AdaptiveResolution(renderer, IS_MOBILE
+  ? { min: 0.6, max: 1, targetFps: 45 }
+  : { min: 0.75, max: Math.min(window.devicePixelRatio, 2), targetFps: 50 });
 // Ten sam ACESFilmicToneMapping na Androidzie i na komputerze — wcześniejsza
 // wersja oświetlenia, sprzed przejścia na tańsze (ale ciemniejsze/płaskie)
 // LinearToneMapping na mobile.
@@ -42,31 +49,29 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 document.body.appendChild(renderer.domElement);
 
-// Canvas gry musi być nad tłem (z-index:1) i prawidłowo pozycjonowany
+// Canvas gry musi być nad tłem (z-index:1) i prawidłowo pozycjonowany.
+// width/height są tu konieczne: cssText kasuje rozmiar z setSize(), a bez niego
+// płótno na ekranach ze skalowaniem (i po zmianie pixelRatio) nie pasuje do okna.
 renderer.domElement.style.cssText =
-    'position:fixed;top:0;left:0;z-index:1;display:none;';
+    'position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;display:none;';
 
-// Zabezpieczenie "twarde": niezależnie od tego, co zrobi kamera (orbit w TPP,
-// obrót urządzenia w VR, jakikolwiek błąd proporcji stereo), NIC poza bryłą
-// budynku nigdy się nie wyrenderuje — płaszczyzny przycinania na zewnętrznych
-// granicach sal, tuż za ścianami (żeby nie przecinały samych murów).
-const CLIP_MARGIN = 0.03;
-renderer.clippingPlanes = [
-  new THREE.Plane(new THREE.Vector3(0, 0, 1), DEPTH / 2 + CLIP_MARGIN),        // płn.
-  new THREE.Plane(new THREE.Vector3(0, 0, -1), DEPTH / 2 + CLIP_MARGIN),       // płd.
-  new THREE.Plane(new THREE.Vector3(1, 0, 0), -BOUNDS.minX + CLIP_MARGIN),     // zach.
-  new THREE.Plane(new THREE.Vector3(-1, 0, 0), BOUNDS.maxX + CLIP_MARGIN),     // wsch.
-];
+// Bez renderer.clippingPlanes: poza bryłą budynku i tak nie ma żadnej geometrii,
+// a przycinanie dokłada do każdego shadera `discard`, który na telefonach
+// wyłącza wczesne odrzucanie zasłoniętych pikseli. Wyjście gracza poza ściany
+// blokuje resolveCollision().
 
 // Rig gracza
 const rig = new THREE.Group();
 scene.add(rig);
 rig.add(camera);
 
-const { floorMesh } = buildRoom(scene);
+if (!renderer.capabilities.isWebGL2) useSceneLights(scene);
+const { floorMesh, rugs } = buildRoom(scene);
+rugs.forEach((rug, i) => assignToRoom(rug, i));
+const furniture = ROOMS.map(() => []); // grupy mebli per sala — scalane niżej
 const mainRoom = ROOMS[1];
 const loungeX = (mainRoom.minX + mainRoom.maxX) / 2;
-buildLoungeSet(scene, loungeX, 0);
+furniture[1].push(buildLoungeSet(scene, loungeX, 0));
 OBSTACLES.push({ x: loungeX, z: -0.4, radius: 2.1 });
 
 // Kanapa narożna w sali zachodniej
@@ -79,6 +84,7 @@ const SOFA_GAP = 0.85;
 const sofaX = westCenterX - rugHalfW + SOFA_GAP;
 const sofaZ = -rugHalfD + SOFA_GAP;
 const { group: sofaGroup, footprint } = buildCornerSofa(scene, sofaX, sofaZ, ARM_A, ARM_B);
+furniture[0].push(sofaGroup);
 OBSTACLES.push(
   { x: sofaX + footprint.depth / 2, z: sofaZ + footprint.depth / 2, radius: footprint.depth / 2 + 0.15 },
   { x: sofaX + footprint.depth + (footprint.armA - footprint.depth) / 2, z: sofaZ + footprint.depth / 2, radius: (footprint.armA - footprint.depth) / 2 + 0.5 },
@@ -106,12 +112,12 @@ OBSTACLES.push(
 {
   const plantX = westCenterX + rugHalfW - SOFA_GAP;
   const plantZ = rugHalfD - SOFA_GAP;
-  buildBushyPlant(scene, plantX, plantZ);
+  furniture[0].push(buildBushyPlant(scene, plantX, plantZ));
   OBSTACLES.push({ x: plantX, z: plantZ, radius: 0.5 });
 }
 
 // Donica z draceną (sala główna)
-buildPottedPlant(scene, loungeX + 1.55, -1.75);
+furniture[1].push(buildPottedPlant(scene, loungeX + 1.55, -1.75));
 OBSTACLES.push({ x: loungeX + 1.55, z: -1.75, radius: 0.45 });
 
 // Sala wschodnia: ławeczka + bonsai
@@ -124,7 +130,7 @@ OBSTACLES.push({ x: loungeX + 1.55, z: -1.75, radius: 0.45 });
   const benchLength = rugHalfWE * 2 * 0.5;
   const benchSideEdge = 0.42;
   const benchX = eastCenterX - rugHalfWE + benchSideEdge + benchSideEdge / 2;
-  buildBench(scene, benchX, 0, benchLength, Math.PI / 2);
+  furniture[2].push(buildBench(scene, benchX, 0, benchLength, Math.PI / 2));
   OBSTACLES.push({
     minX: benchX - benchSideEdge / 2 - 0.1, maxX: benchX + benchSideEdge / 2 + 0.1,
     minZ: -benchLength / 2 - 0.1, maxZ: benchLength / 2 + 0.1,
@@ -132,7 +138,7 @@ OBSTACLES.push({ x: loungeX + 1.55, z: -1.75, radius: 0.45 });
 
   const bonsaiX = eastCenterX + rugHalfWE - SOFA_GAP;
   const bonsaiZ = -(rugHalfDE - SOFA_GAP);
-  buildBonsai(scene, bonsaiX, bonsaiZ);
+  furniture[2].push(buildBonsai(scene, bonsaiX, bonsaiZ));
   OBSTACLES.push({ x: bonsaiX, z: bonsaiZ, radius: 0.65 });
 }
 
@@ -143,24 +149,59 @@ OBSTACLES.push({ x: loungeX + 1.55, z: -1.75, radius: 0.45 });
   const LAMELLA_DARK = 0x2a1e16;
   const LAMELLA_LIGHT = 0x94743f;
   for (const px of PARTITIONS) {
+    const parts = [];
     for (const xDir of [-1, 1]) {
       const wallX = px + xDir * (WALL_THICKNESS / 2);
       for (const zDir of [-1, 1]) {
         const doorEdgeZ = zDir * DOOR_HALF_WIDTH;
-        buildLamellaJamb(scene, wallX, doorEdgeZ, zDir, xDir, LAMELLA_DEPTH, ROOM_HEIGHT, LAMELLA_SLAT_T, LAMELLA_DARK, LAMELLA_LIGHT);
+        parts.push(buildLamellaJamb(scene, wallX, doorEdgeZ, zDir, xDir, LAMELLA_DEPTH, ROOM_HEIGHT, LAMELLA_SLAT_T, LAMELLA_DARK, LAMELLA_LIGHT));
       }
     }
     for (const zDir of [-1, 1]) {
       const doorEdgeZ = zDir * DOOR_HALF_WIDTH;
-      buildLamellaReveal(scene, doorEdgeZ, px, WALL_THICKNESS, ROOM_HEIGHT, LAMELLA_SLAT_T, LAMELLA_DARK, LAMELLA_LIGHT, -zDir);
+      parts.push(buildLamellaReveal(scene, doorEdgeZ, px, WALL_THICKNESS, ROOM_HEIGHT, LAMELLA_SLAT_T, LAMELLA_DARK, LAMELLA_LIGHT, -zDir));
     }
+    for (const m of mergeStatic(scene, parts)) m.renderOrder = 2;
   }
 }
 
+// Meble jednej sali = jedna siatka na materiał; potem cała statyczna scena
+// dostaje siatkę świateł i zamrożone macierze.
+furniture.forEach((roots, i) => mergeStatic(scene, roots).forEach((m) => assignToRoom(m, i)));
+applyLightGrid(scene);
+for (const o of scene.children) if (o !== rig) freeze(o);
+installRoomCulling(scene);
+
 let interactiveArtworks = [];
-loadArtworks(scene).then(list => { interactiveArtworks = list; });
+loadArtworks(scene).then(({ interactive, ready }) => {
+  interactiveArtworks = interactive;
+  ready.then(prewarm);
+});
+
+// Rozgrzewka w czasie ekranu startowego: kompilacja shaderów i wysłanie tekstur
+// do karty po jednej, w wolnych chwilach — dzięki temu wejście nie przycina.
+const idle = window.requestIdleCallback
+  ? (fn) => requestIdleCallback(fn, { timeout: 500 })
+  : (fn) => setTimeout(fn, 30);
+async function prewarm() {
+  await renderer.compileAsync(scene, camera);
+  const queue = new Set();
+  scene.traverse((o) => {
+    if (!o.material) return;
+    for (const key of ['map', 'normalMap', 'roughnessMap']) if (o.material[key]?.image) queue.add(o.material[key]);
+  });
+  const textures = [...queue];
+  const step = () => {
+    const tex = textures.shift();
+    if (!tex) return;
+    if (tex.image.complete !== false) renderer.initTexture(tex);
+    idle(step);
+  };
+  idle(step);
+}
 
 const controls = new GalleryControls(camera, renderer.domElement, scene);
+applyLightGrid(controls.avatar);
 
 const clock = new THREE.Clock();
 const raycaster = new THREE.Raycaster();
@@ -256,7 +297,12 @@ function updateGazeTeleport(dt) {
 
 const _captionDir = new THREE.Vector3();
 const _captionOrigin = new THREE.Vector3();
-function updateCaption() {
+let captionWait = 0, captionText = null;
+function updateCaption(dt) {
+  // Podpis wystarczy sprawdzać 10x na sekundę, nie w każdej klatce
+  captionWait -= dt;
+  if (captionWait > 0) return;
+  captionWait = 0.1;
   const dir = _captionDir;
   const origin = _captionOrigin;
   camera.getWorldDirection(dir);
@@ -266,13 +312,11 @@ function updateCaption() {
   const targets = interactiveArtworks.flatMap(g => g.children);
   const hits = raycaster.intersectObjects(targets, false);
   const captionEl = document.getElementById('artwork-caption');
-  if (hits.length && hits[0].distance < 6) {
-    const group = hits[0].object.parent;
-    captionEl.textContent = group.userData.caption || '';
-    captionEl.classList.remove('hidden');
-  } else {
-    captionEl.classList.add('hidden');
-  }
+  const text = hits.length && hits[0].distance < 6 ? hits[0].object.parent.userData.caption || '' : null;
+  if (text === captionText) return; // bez zmian — nie dotykamy DOM
+  captionText = text;
+  if (text !== null) captionEl.textContent = text;
+  captionEl.classList.toggle('hidden', text === null);
 }
 
 // Ruch w VR na podstawie klawiatury — używamy tego samego globalnego
@@ -329,7 +373,9 @@ window.addEventListener('keydown', (e) => {
 });
 
 function animate() {
-  const dt = Math.min(clock.getDelta(), 0.1);
+  const rawDt = clock.getDelta();
+  resolution.tick(rawDt);
+  const dt = Math.min(rawDt, 0.1);
   if (inVR) {
     // Ciągłe odtrącanie gracza od ściany w trybie VR
     resolveCollision(rig.position, 0.55, 1.0);
@@ -360,11 +406,18 @@ function animate() {
     cardboard.render(scene);
   } else {
     controls.update(dt);
-    updateCaption();
+    updateCaption(dt);
     renderer.render(scene, camera);
   }
 }
-renderer.setAnimationLoop(animate);
+// Pętla galerii działa tylko wtedy, gdy galeria jest na ekranie. W tym czasie
+// animacja gogli z ekranu startowego (js/vr-headset-bg.js) stoi — i odwrotnie.
+function setRunning(on) {
+  clock.getDelta(); // odrzuca czas spędzony na ekranie startowym
+  resolution.reset();
+  renderer.setAnimationLoop(on ? animate : null);
+  window.dispatchEvent(new CustomEvent('gallerystate', { detail: { active: on } }));
+}
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -379,6 +432,7 @@ window.addEventListener('resize', () => {
 // UI: ekran startowy
 function startExperience(mode) {
   renderer.domElement.style.display = 'block';
+  setRunning(true);
 
   controls.setMode(mode);
   document.getElementById('intro').classList.add('hidden');
@@ -437,6 +491,7 @@ async function enterVR(startPos) {
   // pozycji), co potrafi wyrzucić kamerę daleko poza budynek, zanim gracz
   // zdąży się ruszyć. Ustawienie inVR=true tutaj eliminuje ten wyścig.
   inVR = true;
+  setRunning(true);
   updateCrosshairUI();
 
   await cardboard.enable();
@@ -510,6 +565,7 @@ function exitToIntro() {
   document.getElementById('hud').classList.add('hidden');
   intro.classList.remove('hidden');
   renderer.domElement.style.display = 'none';
+  setRunning(false);
 }
 
 window.addEventListener('keydown', (e) => {

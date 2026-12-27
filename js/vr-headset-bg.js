@@ -282,6 +282,7 @@ function animate(now) {
 
 function animateMobile() {
     animId = setTimeout(animateMobile, FRAME_INTERVAL);
+    if (document.hidden) return;
     renderFrame();
 }
 
@@ -289,6 +290,21 @@ function startLoop() {
     clock = new THREE.Clock();
     if (IS_MOBILE) animateMobile(); else animate();
 }
+
+function stopLoop() {
+    cancelAnimationFrame(animId);
+    clearTimeout(animId);
+    animId = null;
+}
+
+// Gdy użytkownik wejdzie do galerii (src/main.js), gogle są całkowicie zasłonięte —
+// zatrzymujemy pętlę i ukrywamy warstwę (tapeta z filtrem blur też kosztuje).
+window.addEventListener('gallerystate', (e) => {
+    if (!renderer || !mountEl) return;
+    const active = e.detail.active;
+    mountEl.style.visibility = active ? 'hidden' : '';
+    if (active) stopLoop(); else if (!animId) startLoop();
+});
 
 export function setPreviewPlatform(platform) {
     currentPlatform = platform;

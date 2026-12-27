@@ -83,11 +83,10 @@ export class CardboardMode {
       this.camera.updateProjectionMatrix();
     }
 
-    // BŁĄD 2: wymuszamy odświeżenie macierzy świata CAŁEJ sceny (w tym rig,
-    // rodzica kamery) PRZED policzeniem kamer stereo — bez tego stereo.update()
+    // BŁĄD 2: wymuszamy odświeżenie macierzy świata riga (rodzica kamery —
+    // reszta sceny stoi w miejscu) PRZED policzeniem kamer stereo — bez tego stereo.update()
     // czytało pozycję rig sprzed jednej klatki (widoczne zwłaszcza na starcie VR).
-    scene.updateMatrixWorld(true);
-    this.camera.updateMatrixWorld(true);
+    (this.camera.parent || this.camera).updateMatrixWorld(true);
     this.stereo.update(this.camera);
 
     this.renderer.setScissorTest(true);

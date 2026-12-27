@@ -14,6 +14,9 @@ export function rnd(a = 0, b = 1) {
   return a + (b - a) * (_seed / 4294967296);
 }
 
+/** Ustawia generator na sztywno — dla elementów budowanych w kolejności zależnej od sieci. */
+export function reseed(n) { _seed = (n * 2654435761 + 20260903) >>> 0; }
+
 const AX = ['x', 'y', 'z'];
 
 /** UV w metrach, rzut pudełkowy per trójkąt. `grain` = oś, wzdłuż której biegnie U (słoje). */

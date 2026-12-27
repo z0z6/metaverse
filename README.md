@@ -37,6 +37,13 @@ python tools/generate_textures.py && python generate_webp.py
 - `src/detail.js` — bryły (poduchy, lamówki, liście, konary, ramy) i UV w metrach.
 - Na telefonie materiały są lżejsze (`LITE` w `materials.js`).
 
+## Wydajność
+
+- `src/lights.js` — siatka świateł: piksel liczy tylko lampy, które do niego sięgają. Nowe lampy dodawaj przez `addLight()`, a po dodaniu obiektów wywołaj `applyLightGrid()` — inaczej będą ciemne.
+- `src/optimize.js` — scalanie mebli, ukrywanie sal niewidocznych przez przejścia i rozdzielczość dopasowana do urządzenia (`min`/`max`/`targetFps` ustawiane w `main.js`).
+- `textures/lite/` — lżejsze tekstury dla telefonów, generowane przez `generate_webp.py`.
+- Galeria i animacja ekranu startowego nigdy nie działają jednocześnie (zdarzenie `gallerystate`).
+
 ## Sterowanie
 
 - **W A S D** / strzałki — ruch
