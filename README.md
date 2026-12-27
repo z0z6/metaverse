@@ -24,6 +24,19 @@ Galeria ma **18 gniazd** rozmieszczonych wzdłuż ścian sali. Prace z `artworks
 
 Jeśli chcesz więcej niż 18 prac lub inny układ sali, zmień `generateWallSlots()` w `src/room.js`.
 
+## Materiały i detale
+
+Tekstury materiałów (`textures-src/`) są generowane proceduralnie — kolor, normal i roughness z tej samej mapy wysokości:
+
+```bash
+pip install numpy scipy opencv-python-headless Pillow
+python tools/generate_textures.py && python generate_webp.py
+```
+
+- `src/materials.js` — materiały PBR; `withMacro()` dodaje przebarwienia w skali całej sali. Siłę regulują: `amount` (chmury), `stain` (plamy), `dirt` (brud przy podłodze).
+- `src/detail.js` — bryły (poduchy, lamówki, liście, konary, ramy) i UV w metrach.
+- Na telefonie materiały są lżejsze (`LITE` w `materials.js`).
+
 ## Sterowanie
 
 - **W A S D** / strzałki — ruch
@@ -69,6 +82,9 @@ wallpapers-src/, wallpapers/  — analogicznie, dla tapet tła
 textures-src/, textures/      — analogicznie, dla tekstur materiałów (podłoga/ściany/dywan)
 src/main.js            — bootstrap sceny, pętla renderowania, tryb VR
 src/room.js            — geometria sali, oświetlenie, sloty na obrazy
+src/materials.js       — materiały PBR i przebarwienia
+src/detail.js          — bryły pomocnicze (poduchy, liście, ramy), UV w metrach
+tools/generate_textures.py — generator tekstur materiałów
 src/artworks.js        — wczytywanie i rozmieszczanie prac
 src/controls.js        — sterowanie, kamera FPP/TPP
 ```
