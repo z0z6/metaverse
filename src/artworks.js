@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { generateWallSlots } from './room.js';
 import { load, IS_MOBILE } from './textures.js';
 import { woodMaterial } from './materials.js';
-import { mitredFrame, tint, rnd } from './detail.js';
+import { mitredFrame, tint, rnd, reseed } from './detail.js';
+import { addLight, applyLightGrid } from './lights.js';
+import { assignToRoom, freeze, roomAt } from './optimize.js';
 
 const loader = new THREE.TextureLoader();
 const MAX_H = 2.0; // maksymalna wysokość obrazu (m)
@@ -60,7 +62,8 @@ function placeholderTexture() {
   return tex;
 }
 
-function buildFrame(group, texture, maxWidth, aspect) {
+function buildFrame(group, texture, maxWidth, aspect, index) {
+  reseed(index + 1); // obrazy wczytują się w losowej kolejności, rama ma zawsze ten sam rysunek
   let w = maxWidth;
   let h = w / aspect;
   if (h > MAX_H) { h = MAX_H; w = h * aspect; }
@@ -89,7 +92,7 @@ function buildFrame(group, texture, maxWidth, aspect) {
   // (wcześniejsza wersja oświetlenia, sprzed pomijania go na mobile).
   const light = new THREE.PointLight(0xfff5e6, 8, 3, 2);
   light.position.set(0, h / 2 + 0.5, 0.6);
-  group.add(light);
+  addLight(light, group);
 
   return h;
 }
@@ -123,10 +126,19 @@ export async function loadArtworks(scene) {
 
   const interactive = []; // meshe, na które można "spojrzeć" żeby zobaczyć podpis
 
-  slots.forEach((slot, i) => {
+  // Wywoływane po zbudowaniu ramy: podpina światła i zamraża macierze
+  const finish = (group) => {
+    applyLightGrid(group);
+    freeze(group);
+    assignToRoom(group, roomAt(group.position.x));
+  };
+
+  const pending = slots.map((slot, i) => new Promise((done) => {
     const group = new THREE.Group();
     group.position.set(...slot.pos);
     group.rotation.y = slot.rotY;
+
+    scene.add(group);
 
     const entry = manifest[i];
 
@@ -137,30 +149,35 @@ export async function loadArtworks(scene) {
           console.log(`[Artworks] OK: ${entry.file} (${tex.image.width}x${tex.image.height})`);
           tex.colorSpace = THREE.SRGBColorSpace;
           const aspect = tex.image.width / tex.image.height;
-          const h = buildFrame(group, tex, slot.maxWidth, aspect);
+          const h = buildFrame(group, tex, slot.maxWidth, aspect, i);
           addCaption(group, entry, h);
+          finish(group);
+          done();
         },
         undefined,
         (err) => {
           console.error(`[Artworks] Błąd wczytywania ${entry.file}`, err);
-          buildFrame(group, placeholderTexture(), slot.maxWidth, 1);
+          buildFrame(group, placeholderTexture(), slot.maxWidth, 1, i);
+          finish(group);
+          done();
         }
       );
     } else {
-      buildFrame(group, placeholderTexture(), slot.maxWidth, 1);
+      buildFrame(group, placeholderTexture(), slot.maxWidth, 1, i);
+      finish(group);
+      done();
     }
 
     group.userData.caption = entry ? `${entry.title || ''}${entry.author ? ' — ' + entry.author : ''}` : 'Wolne miejsce — dodaj obraz w artworks.json';
     interactive.push(group);
-    scene.add(group);
-  });
+  }));
 
-  return interactive;
+  return { interactive, ready: Promise.all(pending) };
 }
 
 function addCaption(group, entry, imgHeight) {
   const tex = makeCaptionTexture(entry.title, entry.author);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+  const mat = new THREE.MeshBasicMaterial({ map: tex });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9 * (96 / 512)), mat);
   plate.position.set(0, -imgHeight / 2 - 0.18, 0.01);
   group.add(plate);

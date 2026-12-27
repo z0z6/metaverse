@@ -26,11 +26,13 @@
     <script type="importmap">
     {
         "imports": {
-            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.min.js",
             "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
         }
     }
     </script>
+    
+    <link rel="modulepreload" href="https://unpkg.com/three@0.160.0/build/three.module.min.js" crossorigin>
     
     <style>
         body { background: #d6d6d6; margin: 0; overflow: hidden; }
@@ -218,7 +220,7 @@
 
 <script type="module">
 import { Config } from './js/config.js';
-import { init as initVRHeadsetBg } from './js/vr-headset-bg.js?v=14';
+import { init as initVRHeadsetBg } from './js/vr-headset-bg.js?v=15';
 import { applyPanelToElement } from './js/panelConfig.js';
 
 function isMobilePlatform() {

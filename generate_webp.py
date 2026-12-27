@@ -44,6 +44,12 @@ JOBS = [
 # stratną (widoczne prążkowanie w oświetleniu PBR).
 SKIP_LOSSY_KEYWORDS = ("normal", "roughness")
 
+# Lżejszy komplet tekstur materiałów dla telefonów (src/textures.js wybiera go
+# automatycznie). Duże powierzchnie zostają w 1024 px, reszta w 512 px.
+LITE_DIR = os.path.join("textures", "lite")
+LITE_SIZE = 512
+LITE_SIZE_OVERRIDES = {"floor_color": 1024, "rug_color": 1024}
+
 EXTENSIONS = ("*.jpg", "*.jpeg", "*.png", "*.webp")
 
 
@@ -63,6 +69,28 @@ def copy_one(input_path, output_path):
     # normal/roughness mapy mają zostać dokładnie takie, jak w źródle.
     shutil.copy2(input_path, output_path)
     return os.path.getsize(output_path)
+
+
+def make_lite():
+    os.makedirs(LITE_DIR, exist_ok=True)
+    files = sorted(f for p in EXTENSIONS for f in glob.glob(os.path.join("textures-src", p)))
+    total = 0
+    for path in files:
+        name, ext = os.path.splitext(os.path.basename(path))
+        size = LITE_SIZE_OVERRIDES.get(name, LITE_SIZE)
+        if "roughness" in name:
+            continue  # na telefonie roughness jest stałą (LITE w src/materials.js)
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            img.thumbnail((size, size), Image.Resampling.LANCZOS)
+            if "normal" in name:
+                out = os.path.join(LITE_DIR, f"{name}.jpg")
+                img.save(out, "JPEG", quality=88)
+            else:
+                out = os.path.join(LITE_DIR, f"{name}.webp")
+                img.save(out, "WEBP", quality=82, method=6)
+        total += os.path.getsize(out)
+    print(f"\n== textures-src/ -> {LITE_DIR}/ (telefony): {len(files)} plików, {total/1024:.0f} KB ==")
 
 
 def main():
@@ -108,6 +136,8 @@ def main():
             print(f"  {filename:20s} {original_size/1024:8.1f} KB -> "
                   f"{os.path.basename(out_path):20s} {new_size/1024:8.1f} KB "
                   f"({reduction:+.0f}%) [{tag}]")
+
+    make_lite()
 
     print("\n" + "-" * 70)
     print(f"RAZEM: {grand_total_in/1024/1024:.1f} MB -> {grand_total_out/1024/1024:.1f} MB "

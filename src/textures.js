@@ -7,12 +7,16 @@ export const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userA
 const loader = new THREE.TextureLoader();
 const cache = new Map();
 
+// Na telefon idą pomniejszone kopie z textures/lite/ (generate_webp.py) —
+// ok. 4x mniej pamięci karty i kilkukrotnie mniejsze pobieranie.
+const resolve = (path) => (IS_MOBILE ? path.replace('textures/', 'textures/lite/') : path);
+
 /** Wczytuje teksturę raz na (ścieżka, powtórzenie) — materiały o tej samej
  *  skali współdzielą obiekt, więc GPU dostaje ją tylko jeden raz. */
 export function load(path, colorSpace, repeat = [1, 1]) {
   const key = `${path}|${repeat}`;
   if (cache.has(key)) return cache.get(key);
-  const tex = loader.load(path);
+  const tex = loader.load(resolve(path));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(...repeat);
   if (colorSpace) tex.colorSpace = colorSpace;

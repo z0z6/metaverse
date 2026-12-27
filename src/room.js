@@ -3,6 +3,7 @@ import { ROOMS, DEPTH, PARTITIONS, DOOR_HALF_WIDTH, WALL_THICKNESS, BOUNDS } fro
 import { load } from './textures.js';
 import { pbr, withMacro, SKIRTING } from './materials.js';
 import { metricUV, merge } from './detail.js';
+import { addLight } from './lights.js';
 
 const ROOM_TINTS = [0xfff0e0, 0xffffff, 0xe6f0ff]; // ciepły / neutralny / chłodny akcent światła
 
@@ -30,6 +31,8 @@ export function buildRoom(scene) {
   }), { size: 9, amount: 0.05, stain: 0.08, tint: [0.88, 0.82, 0.72], rough: 0 });
   const wallPlane = (w) => metricUV(new THREE.PlaneGeometry(w, H));
 
+  const big = (mesh, layer) => { mesh.userData.layer = layer; mesh.renderOrder = layer; }; // kolejność rysowania: patrz optimize.js
+
   // Podłoga i sufit — jedna wspólna płaszczyzna na całą bryłę
   const floor = new THREE.Mesh(metricUV(new THREE.PlaneGeometry(totalWidth, DEPTH), 'x', [0, 0]), floorMat);
   floor.rotation.x = -Math.PI / 2;
@@ -40,6 +43,9 @@ export function buildRoom(scene) {
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = H;
   scene.add(ceiling);
+
+  big(floor, 7);
+  big(ceiling, 7);
 
   // Ściany zewnętrzne: północna i południowa (pełna długość, bez przerw)
   const northWall = new THREE.Mesh(wallPlane(totalWidth), wallMat);
@@ -66,6 +72,8 @@ export function buildRoom(scene) {
   eastWall.name = 'wall';
   scene.add(eastWall);
 
+  for (const w of [northWall, southWall, westWall, eastWall]) big(w, 6);
+
   // Ściany działowe — bryły z realną grubością (nie płaszczyzny), z przejściem
   // (drzwiami) na środku. Grubość proporcjonalna do wymiarów sal.
   for (const px of PARTITIONS) {
@@ -75,6 +83,7 @@ export function buildRoom(scene) {
       const seg = new THREE.Mesh(metricUV(new THREE.BoxGeometry(WALL_THICKNESS, H, segLen), 'z'), wallMat);
       seg.position.set(px, H / 2, zCenter);
       seg.name = 'wall';
+      big(seg, 2);
       scene.add(seg);
     }
     // odrzwia (wykończenie framugi) — teraz w pełni pokryte lamelami budowanymi
@@ -92,7 +101,7 @@ export function buildRoom(scene) {
     const spot = new THREE.SpotLight(ROOM_TINTS[i], 85, 16, Math.PI / 4, 0.45, 1.4);
     spot.position.set(cx, H - 0.1, 0);
     spot.target.position.set(cx, 0, 0);
-    scene.add(spot, spot.target);
+    addLight(spot);
 
     // dodatkowe boczne punkty światła — łagodzą ostre cienie, doświetlają ściany.
     // Ta sama liczba świateł na Androidzie i na komputerze (wcześniejsza
@@ -101,9 +110,14 @@ export function buildRoom(scene) {
     for (const zOff of fillOffsets) {
       const fill = new THREE.PointLight(0xfff6ea, 12, 9, 2);
       fill.position.set(cx, H - 1.2, zOff);
-      scene.add(fill);
+      addLight(fill);
     }
   });
+
+  // Lampy punktowe i reflektory trafiają do siatki świateł (lights.js), nie do
+  // sceny — inaczej three.js liczyłby je wszystkie dla każdego piksela.
+
+  const rugs = [];
 
   // Dywan na środku każdej z sal — proporcjonalny do jej powierzchni,
   // odsunięty nieznacznie ponad podłogę (unika migotania z podłogą).
@@ -121,10 +135,12 @@ export function buildRoom(scene) {
     const rug = new THREE.Mesh(new THREE.BoxGeometry(w, T, d), rugMat);
     rug.rotation.y = i % 2 ? Math.PI : 0; // wytarta strona raz z jednej, raz z drugiej
     rug.position.set((room.minX + room.maxX) / 2, T / 2, 0);
+    rug.userData.layer = 1;
     scene.add(rug);
+    rugs.push(rug);
   });
 
-  return { floorMesh: floor };
+  return { floorMesh: floor, rugs };
 }
 
 // Listwy przypodłogowe — jedna scalona siatka. Przy przejściach kończą się tam,
